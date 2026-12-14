@@ -9,7 +9,8 @@ name: Down alarm
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    # Minutes 2, 7, 12, ...: GitHub delays or drops schedules at its busiest minutes (0, 5, 10, ...).
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
     inputs:
       test:
