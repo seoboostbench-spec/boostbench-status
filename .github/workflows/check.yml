@@ -1,0 +1,68 @@
+name: Down alarm
+
+# Every 5 minutes: check the BoostBench app and the website (check.sh).
+# Something down  -> one issue is opened in this repository ("DOWN: ..."). GitHub emails it to
+#                    everyone watching the repository. While it stays down, no more emails.
+# Back up         -> the issue gets a "back up" comment and is closed (one more email).
+# GitHub may start a scheduled run some minutes late, so "every 5 minutes" is a target.
+# Run it by hand with "test" ticked to see a test alarm; the next normal run closes it.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Send a test alarm (nothing is really down)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+
+concurrency:
+  group: down-alarm
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the app and the website
+        run: |
+          if [ "${{ inputs.test }}" = "true" ]; then bash check.sh test; else bash check.sh; fi
+
+      - name: Open or close the alarm
+        run: |
+          open=$(gh issue list --state open --label down --json number --jq '.[0].number // empty')
+          now=$(date -u '+%Y-%m-%d %H:%M UTC')
+          if [ -s failed.txt ]; then
+            if [ -n "$open" ]; then
+              echo "Still down; alarm #$open is already open."
+            else
+              first=$(head -n 1 failed.txt | sed -E 's/^- \*\*([^*]+)\*\*.*/\1/')
+              count=$(wc -l < failed.txt | tr -d ' ')
+              title="DOWN: $first"
+              [ "$count" -gt 1 ] && title="$title (and $((count - 1)) more)"
+              gh label create down --color B60205 --description "Something is not answering" 2>/dev/null || true
+              { echo "Checked at $now, 3 tries each:"; echo; cat failed.txt; echo; echo "This closes by itself when everything answers again."; } > body.md
+              gh issue create --title "$title" --label down --body-file body.md
+            fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "Back up: everything answered at $now."
+          else
+            echo "All good."
+          fi
+
+      # GitHub switches scheduled checks off in a repository with no activity for 60 days.
+      # Switching this one "on" again each run keeps it running.
+      - name: Keep the schedule on
+        run: gh workflow enable check.yml || true
