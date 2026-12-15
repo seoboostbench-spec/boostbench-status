@@ -1,11 +1,12 @@
 name: Down alarm
 
-# Every 5 minutes: check the BoostBench app and the website (check.sh).
-# Something down  -> one issue is opened in this repository ("DOWN: ..."). GitHub emails it to
-#                    everyone watching the repository. While it stays down, no more emails.
-# Back up         -> the issue gets a "back up" comment and is closed (one more email).
-# GitHub may start a scheduled run some minutes late, so "every 5 minutes" is a target.
-# Run it by hand with "test" ticked to see a test alarm; the next normal run closes it.
+# Watches the BoostBench app and the website.
+#   watch   one machine looks every 5 minutes for almost 2 hours. GitHub starts scheduled runs only
+#           every 1-2 hours, whatever the schedule says; the next run waits in line and takes over.
+#   look    only when something failed, or an alarm may be over: 3 more machines look right away.
+#   decide  DOWN (no machine gets an answer) or PARTLY (some do) -> one issue, which GitHub emails to
+#           everyone watching the repository. Every machine gets an answer -> the issue is closed.
+# Run it by hand with a "test" chosen to get a test alarm by email; it closes itself.
 
 on:
   schedule:
@@ -15,55 +16,100 @@ on:
     inputs:
       test:
         description: "Send a test alarm (nothing is really down)"
-        type: boolean
-        default: false
+        type: choice
+        options: ["no", "down", "partly"]
+        default: "no"
 
 permissions:
   contents: read
-  issues: write
-  actions: write
 
 concurrency:
-  group: down-alarm
+  # A test doesn't wait for the watching run.
+  group: down-alarm${{ inputs.test != '' && inputs.test != 'no' && '-test' || '' }}
   cancel-in-progress: false
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
 jobs:
-  check:
+  watch:
+    if: inputs.test == '' || inputs.test == 'no'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      issues: read
+      actions: write
+    outputs:
+      look: ${{ steps.watch.outputs.look }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check the app and the website
-        run: |
-          if [ "${{ inputs.test }}" = "true" ]; then bash check.sh test; else bash check.sh; fi
-
-      - name: Open or close the alarm
-        run: |
-          open=$(gh issue list --state open --label down --json number --jq '.[0].number // empty')
-          now=$(date -u '+%Y-%m-%d %H:%M UTC')
-          if [ -s failed.txt ]; then
-            if [ -n "$open" ]; then
-              echo "Still down; alarm #$open is already open."
-            else
-              first=$(head -n 1 failed.txt | sed -E 's/^- \*\*([^*]+)\*\*.*/\1/')
-              count=$(wc -l < failed.txt | tr -d ' ')
-              title="DOWN: $first"
-              [ "$count" -gt 1 ] && title="$title (and $((count - 1)) more)"
-              gh label create down --color B60205 --description "Something is not answering" 2>/dev/null || true
-              { echo "Checked at $now, 3 tries each:"; echo; cat failed.txt; echo; echo "This closes by itself when everything answers again."; } > body.md
-              gh issue create --title "$title" --label down --body-file body.md
-            fi
-          elif [ -n "$open" ]; then
-            gh issue close "$open" --comment "Back up: everything answered at $now."
-          else
-            echo "All good."
-          fi
-
       # GitHub switches scheduled checks off in a repository with no activity for 60 days.
       # Switching this one "on" again each run keeps it running.
       - name: Keep the schedule on
         run: gh workflow enable check.yml || true
+      - name: Watch
+        id: watch
+        run: bash watch.sh look-watch.json
+      - uses: actions/upload-artifact@v4
+        if: steps.watch.outputs.look == 'yes'
+        with:
+          name: look-watch
+          path: look-watch.json
+          retention-days: 7
+
+  look:
+    needs: watch
+    if: needs.watch.outputs.look == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash check.sh look-${{ matrix.machine }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: look-${{ matrix.machine }}
+          path: look-${{ matrix.machine }}.json
+          retention-days: 7
+
+  decide:
+    needs: [watch, look]
+    # Also when one of the other machines didn't start: the ones that looked still count.
+    if: always() && needs.watch.outputs.look == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: looks
+          pattern: look-*
+      - name: Open or close the alarm
+        run: node decide.mjs looks
+      - name: Go on watching
+        if: always()
+        run: gh workflow run check.yml --ref "$GITHUB_REF_NAME"
+
+  test-alarm:
+    if: inputs.test == 'down' || inputs.test == 'partly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Send a test alarm and close it
+        env:
+          KIND: ${{ inputs.test == 'down' && 'DOWN' || 'PARTLY' }}
+        run: |
+          # No "down" label, so the watching run and /admin leave it alone.
+          url=$(gh issue create --title "$KIND: TEST of the alarm (nothing is really down)" --body "A test: the alarm email works. This closes by itself.")
+          gh issue close "$url" --comment "Test over."
