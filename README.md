@@ -18,6 +18,9 @@ GitHub emails it to everyone watching this repository:
 The issue lists what each machine saw. It is closed when every machine gets an answer again.
 GitHub picks the machines, so they are often, but not always, in different places.
 
+A machine that can't connect also runs connection tests for the hosting company (`trace.sh`: nc and mtr).
+They are kept for 30 days as `trace-...` files on that run's page. To try them: **Run workflow** → `connection`.
+
 To get the emails: on this repository choose **Watch → All Activity**.
 
 To test the alarm: **Actions → Down alarm → Run workflow** and choose a test. It closes itself.
