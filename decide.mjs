@@ -8,16 +8,28 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/** What the machines saw together: { kind: "ok" | "partly" | "down" | "unknown", failing, places }. */
+/**
+ * A machine the hosting company blocks: not one address answers it, not even with a refusal. Hostinger
+ * blocks internet addresses with a bad reputation, and GitHub's shared machines sometimes get one
+ * (confirmed by Hostinger on 2026-12-16). Shoppers are not affected.
+ */
+const silent = (look) => look.results.length > 0 && look.results.every((result) => !result.ok && result.silent);
+/** This many other machines must reach everything before a silent one is left out. */
+const PROOF = 2;
+
+/** What the machines saw together: { kind: "ok" | "partly" | "down" | "unknown", failing, places, blocked }. */
 export function judge(looks) {
-  const places = looks.filter((look) => look.online);
-  if (!places.length) return { kind: "unknown", failing: [], places };
+  const online = looks.filter((look) => look.online);
+  if (!online.length) return { kind: "unknown", failing: [], places: online, blocked: [] };
+  const reached = online.filter((look) => look.results.every((result) => result.ok)).length;
+  const blocked = reached >= PROOF ? online.filter(silent) : [];
+  const places = online.filter((look) => !blocked.includes(look));
   const names = [...new Set(places.flatMap((place) => place.results.map((result) => result.name)))];
   const rows = names.map((name) => ({ name, failed: places.filter((place) => place.results.some((result) => result.name === name && !result.ok)).length }));
   const everywhere = rows.filter((row) => row.failed === places.length);
-  if (everywhere.length) return { kind: "down", failing: everywhere, places };
+  if (everywhere.length) return { kind: "down", failing: everywhere, places, blocked };
   const some = rows.filter((row) => row.failed > 0);
-  return { kind: some.length ? "partly" : "ok", failing: some, places };
+  return { kind: some.length ? "partly" : "ok", failing: some, places, blocked };
 }
 
 const more = (failing) => `${failing[0].name}${failing.length > 1 ? ` (and ${failing.length - 1} more)` : ""}`;
@@ -61,6 +73,7 @@ function main(folder) {
   const open = JSON.parse(gh("issue", "list", "--state", "open", "--label", "down", "--json", "number,title"))[0] || null;
   const todo = plan(verdict, open);
   const now = `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  for (const look of verdict.blocked) console.log(`Not counted: ${look.place} gets no answer at all while others reach everything (blocked by the hosting company).`);
   console.log(`Seen from ${verdict.places.length} place(s): ${verdict.kind}. Doing: ${todo.action}. ${todo.why || ""}`);
   const create = () => {
     try { gh("label", "create", "down", "--color", "B60205", "--description", "Something is not answering"); } catch { /* it exists */ }

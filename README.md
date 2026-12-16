@@ -15,11 +15,11 @@ GitHub emails it to everyone watching this repository:
 - **PARTLY: ...**: some machines get an answer and others don't. Usually a connection problem at the
   hosting company or on the way to it, not a crash.
 
+A machine that gets no answer at all is left out when at least two others reach everything: the hosting
+company blocks some of GitHub's shared addresses for their bad reputation, which shoppers don't notice.
+
 The issue lists what each machine saw. It is closed when every machine gets an answer again.
 GitHub picks the machines, so they are often, but not always, in different places.
-
-A machine that can't connect also runs connection tests for the hosting company (`trace.sh`: nc and mtr).
-They are kept for 30 days as `trace-...` files on that run's page. To try them: **Run workflow** → `connection`.
 
 To get the emails: on this repository choose **Watch → All Activity**.
 

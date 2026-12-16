@@ -27,6 +27,21 @@ test("a machine without internet doesn't count", () => {
   assert.equal(plan(judge([look("A", all, false)]), { number: 1, title: "DOWN: App" }).action, "nothing", "and never closes an alarm");
 });
 
+test("a machine the hosting company blocks is left out, when two others reach everything", () => {
+  const blocked = (place) => { const seen = look(place, all); seen.results.forEach((result) => { result.silent = true; }); return seen; };
+  assert.equal(judge([blocked("A"), look("B"), look("C"), look("D")]).kind, "ok");
+  const two = judge([blocked("A"), blocked("B"), look("C"), look("D")]);
+  assert.equal(two.kind, "ok");
+  assert.equal(two.blocked.length, 2);
+  assert.equal(plan(two, { number: 1, title: "PARTLY: App" }).action, "close", "and doesn't keep an alarm open");
+  assert.equal(judge([blocked("A"), blocked("B"), blocked("C"), look("D")]).kind, "partly", "most machines failing is still an alarm");
+  assert.equal(judge([blocked("A"), blocked("B"), blocked("C"), blocked("D")]).kind, "down");
+  assert.equal(judge([blocked("A"), look("B", ["App"]), look("C", ["App"]), look("D", ["App"])]).kind, "down", "an app that is down is still down");
+  assert.equal(judge([look("A", all), look("B"), look("C"), look("D")]).kind, "partly", "an error or a refusal always counts");
+  const half = blocked("A"); half.results[0] = { ...half.results[0], ok: true, silent: false };
+  assert.equal(judge([half, look("B"), look("C")]).kind, "partly", "some addresses answering is not a block");
+});
+
 test("what happens to the alarm", () => {
   const down = judge([look("A", all), look("B", all)]), partly = judge([look("A", all), look("B")]), ok = judge([look("A"), look("B")]);
   const openDown = { number: 1, title: "DOWN: App" }, openPartly = { number: 2, title: "PARTLY: App, not reached from 1 of 4 places" };
@@ -81,6 +96,7 @@ test("check.sh, watch.sh and decide.mjs together", async () => {
     const why = JSON.parse(readFileSync(file, "utf8")).results.map((row) => row.why);
     assert.equal(why[0], "answered with error 502");
     assert.match(why[1], /no answer|could not connect/);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).results.map((row) => row.silent), [false, true, false]);
     assert.equal(why[2], "answered, but not with the expected content");
 
     const decided = await run("node", [path.join(root, "decide.mjs"), path.join(dir, "looks")], env, dir);

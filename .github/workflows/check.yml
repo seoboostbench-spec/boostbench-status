@@ -5,9 +5,8 @@ name: Down alarm
 #           every 1-2 hours, whatever the schedule says; the next run waits in line and takes over.
 #   look    only when something failed, or an alarm may be over: 3 more machines look right away.
 #   decide  DOWN (no machine gets an answer) or PARTLY (some do) -> one issue, which GitHub emails to
-#           everyone watching the repository. Every machine gets an answer -> the issue is closed.
-#   A machine that can't connect also runs connection tests (trace.sh) for the hosting company; they
-#   are kept 30 days as "trace-..." files on the run's page and never change the alarm.
+#           everyone watching the repository. A machine the hosting company blocks is left out (decide.mjs).
+#           Every machine gets an answer -> the issue is closed.
 # Run it by hand with a "test" chosen to get a test alarm by email; it closes itself.
 
 on:
@@ -19,7 +18,7 @@ on:
       test:
         description: "Send a test alarm (nothing is really down)"
         type: choice
-        options: ["no", "down", "partly", "connection"]
+        options: ["no", "down", "partly"]
         default: "no"
 
 permissions:
@@ -54,18 +53,6 @@ jobs:
       - name: Watch
         id: watch
         run: bash watch.sh look-watch.json
-      - name: Connection tests, when this machine can't connect
-        if: steps.watch.outputs.look == 'yes'
-        continue-on-error: true
-        timeout-minutes: 3
-        run: bash trace.sh look-watch.json trace-watch.txt
-      - uses: actions/upload-artifact@v4
-        if: hashFiles('trace-watch.txt') != ''
-        continue-on-error: true
-        with:
-          name: trace-watch
-          path: trace-watch.txt
-          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: steps.watch.outputs.look == 'yes'
         with:
@@ -77,7 +64,7 @@ jobs:
     needs: watch
     if: needs.watch.outputs.look == 'yes'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -90,18 +77,6 @@ jobs:
           name: look-${{ matrix.machine }}
           path: look-${{ matrix.machine }}.json
           retention-days: 7
-      - name: Connection tests, when this machine can't connect
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 3
-        run: bash trace.sh look-${{ matrix.machine }}.json trace.txt
-      - uses: actions/upload-artifact@v4
-        if: hashFiles('trace.txt') != ''
-        continue-on-error: true
-        with:
-          name: trace-${{ matrix.machine }}
-          path: trace.txt
-          retention-days: 30
 
   decide:
     needs: [watch, look]
@@ -139,16 +114,3 @@ jobs:
           # No "down" label, so the watching run and /admin leave it alone.
           url=$(gh issue create --title "$KIND: TEST of the alarm (nothing is really down)" --body "A test: the alarm email works. This closes by itself.")
           gh issue close "$url" --comment "Test over."
-
-  connection-test:
-    if: inputs.test == 'connection'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash trace.sh force trace.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: trace-test
-          path: trace.txt
-          retention-days: 7
